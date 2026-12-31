@@ -31,6 +31,11 @@ class MoneyTest {
         assertEquals("12.50", Money.plain(1250, "USD"))
     }
 
+    @Test fun parseRateRejectsUnusableValues() {
+        assertEquals(1.5, Money.parseRate("1,5")!!, 0.0)
+        for (bad in listOf("", "0", "-1", "NaN", "Infinity", "1e999")) assertNull(bad, Money.parseRate(bad))
+    }
+
     @Test fun convert() {
         assertEquals(8300L, Money.convert(100, "USD", "INR", 83.0)) // 1.00 USD -> 83.00 INR
         assertEquals(10000L, Money.convert(10000, "USD", "USD", 5.0))
@@ -72,6 +77,10 @@ class SplitsTest {
 
     @Test(expected = IllegalArgumentException::class) fun exactMustMatchTotal() {
         Splits.compute(input(SplitType.EXACT, 1000, listOf("a", "b"), mapOf("a" to "3", "b" to "6")))
+    }
+
+    @Test(expected = IllegalArgumentException::class) fun exactRejectsNegative() {
+        Splits.compute(input(SplitType.EXACT, 1000, listOf("a", "b"), mapOf("a" to "15", "b" to "-5")))
     }
 
     @Test fun adjust() {
@@ -159,6 +168,15 @@ class RecurrenceTest {
         assertEquals(jan31 + 1, Recurrence.next(jan31, Interval.DAILY))
         assertEquals(java.time.LocalDate.of(2027, 1, 31).toEpochDay(), Recurrence.next(jan31, Interval.YEARLY))
     }
+
+    @Test fun monthEndDoesNotDrift() {
+        var d = java.time.LocalDate.of(2027, 1, 31).toEpochDay()
+        val seen = (1..4).map { d = Recurrence.next(d, Interval.MONTHLY, 31); java.time.LocalDate.ofEpochDay(d).toString() }
+        assertEquals(listOf("2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"), seen)
+        d = java.time.LocalDate.of(2028, 2, 29).toEpochDay()
+        repeat(4) { d = Recurrence.next(d, Interval.YEARLY, 29) }
+        assertEquals("2032-02-29", java.time.LocalDate.ofEpochDay(d).toString())
+    }
 }
 
 class ReceiptParserTest {
@@ -169,6 +187,12 @@ class ReceiptParserTest {
         assertEquals(listOf("Burger" to 1250L, "Fries" to 400L, "2 Coke" to 600L), r.items)
         assertEquals(2430L, r.total)
     }
+
+    @Test fun readsThousandsSeparatorsAndSkipsDates() {
+        val r = ReceiptParser.parse(listOf("Date 12.11.26", "Laptop $1,234.56", "Sofa ₹1,23,456.00", "Tisch 1.234,56", "TOTAL 1,25,925.12"))
+        assertEquals(listOf("Laptop" to 123456L, "Sofa" to 12345600L, "Tisch" to 123456L), r.items)
+        assertEquals(12592512L, r.total)
+    }
 }
 
 class SyncTest {
@@ -176,7 +200,7 @@ class SyncTest {
     private val m = MemberEntity("m1", "g1", "Asha", isMe = true, upiId = "a@upi", updatedAt = 10)
     private val e = expense("e1", "m1", 1000, mapOf("m1" to 1000L)).copy(groupId = "g1", itemsJson = Json.encodeItems(listOf(ItemInput("x", 5, setOf("m1")))))
     private val c = CommentEntity("c1", "g1", "e1", "Asha", "hi", 1, 1)
-    private val r = RecurringEntity("r1", "g1", "Rent", 100, "USD", baseAmount = 100, paidById = "m1", sharesJson = "{}", interval = "MONTHLY", nextDue = 5, updatedAt = 1)
+    private val r = RecurringEntity("r1", "g1", "Rent", 100, "USD", baseAmount = 100, paidById = "m1", sharesJson = "{}", interval = "MONTHLY", nextDue = 5, anchorDay = 31, updatedAt = 1)
     private val bundle = Bundle(listOf(g), listOf(m), listOf(e), listOf(c), listOf(r))
 
     @Test fun roundTrip() {
@@ -208,6 +232,17 @@ class SyncTest {
         assertTrue(Merge.newer(existing, listOf(tomb), { it.id }, { it.updatedAt }).single().deleted)
     }
 
+    @Test fun rejectsValuesThatWouldCrashTheApp() {
+        val bad = listOf(
+            bundle.copy(groups = listOf(g.copy(id = "a/b"))),
+            bundle.copy(expenses = listOf(e.copy(date = Long.MAX_VALUE))),
+            bundle.copy(expenses = listOf(e.copy(amount = -1))),
+            bundle.copy(expenses = listOf(e.copy(rate = 0.0))),
+            bundle.copy(recurring = listOf(r.copy(nextDue = Long.MIN_VALUE))),
+        )
+        for (b in bad) assertThrows(IllegalArgumentException::class.java) { Sync.parse(Sync.write(b, true)) }
+    }
+
     @Test(expected = IllegalArgumentException::class) fun rejectsForeignFiles() { Sync.parse("{\"hello\": 1}") }
     @Test(expected = IllegalArgumentException::class) fun rejectsGarbage() { Sync.parse("not json") }
 }
@@ -223,10 +258,18 @@ class CsvAndLinksTest {
         assertTrue(lines[1].endsWith("5.00,5.00"))
     }
 
+    @Test fun csvTextCannotRunAsAFormula() {
+        val g = GroupEntity("g", "Trip", "USD", updatedAt = 1)
+        val ms = listOf(MemberEntity("a", "g", "@Asha", updatedAt = 1))
+        val csv = Csv.group(g, ms, listOf(expense("=1+1", "a", 1000, mapOf("a" to 1000L)).copy(note = "+2")))
+        assertEquals("2024-10-04,'=1+1,Expense,General,USD,10.00,10.00,'@Asha,'+2,10.00", csv.trim().lines()[1])
+    }
+
     @Test fun payLinks() {
         val m = MemberEntity("a", "g", "Asha K", upiId = "asha@upi", paypalUser = "asha", venmoUser = "@asha", updatedAt = 1)
         val inr = PaymentLinks.forMember(m, 12550, "INR", "Settle up")
         assertTrue(inr.any { it.url.startsWith("upi://pay?pa=asha%40upi") && it.url.contains("am=125.50") && it.url.contains("cu=INR") })
+        assertTrue(inr.any { it.label == "Pay asha@upi with UPI" && it.url.endsWith("&tn=Settle%20up") })
         assertTrue(inr.any { it.url == "https://paypal.me/asha/125.50INR" })
         assertFalse(inr.any { it.label.contains("Venmo") })
         val usd = PaymentLinks.forMember(m, 500, "USD", "x")

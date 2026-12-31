@@ -42,7 +42,11 @@ fun HomeScreen(vm: AppViewModel, onOpenGroup: (String) -> Unit, onOpenExpense: (
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val text = withContext(Dispatchers.IO) {
-                try { ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } } catch (e: Exception) { null }
+                try {
+                    val size = ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+                    // Any file can be picked; a video would run the app out of memory.
+                    if (size > 50_000_000L) null else ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                } catch (e: Exception) { null }
             }
             if (text != null) vm.importText(text) else vm.message = "Couldn't read that file"
         }
@@ -111,7 +115,7 @@ fun HomeScreen(vm: AppViewModel, onOpenGroup: (String) -> Unit, onOpenExpense: (
                 confirmButton = { TextButton({ vm.setMe(gid, pick); vm.identityPrompt = null }) { Text("That's me") } },
                 dismissButton = { TextButton({ vm.identityPrompt = null }) { Text("Later") } },
             )
-        } else vm.identityPrompt = null
+        } // else the imported group has not reached the screen yet
     }
 }
 

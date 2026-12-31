@@ -3,6 +3,7 @@ package com.example.splitwise.domain
 import com.example.splitwise.data.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 
 data class Bundle(
     val groups: List<GroupEntity>,
@@ -52,7 +53,7 @@ object Sync {
                 .put("currency", r.currency).put("rate", r.rate).put("baseAmount", r.baseAmount).put("paidById", r.paidById)
                 .put("category", r.category).put("note", r.note).put("splitType", r.splitType).put("sharesJson", r.sharesJson)
                 .put("inputsJson", r.inputsJson).put("itemsJson", r.itemsJson).put("interval", r.interval)
-                .put("nextDue", r.nextDue).put("active", r.active).put("updatedAt", r.updatedAt).put("deleted", r.deleted)
+                .put("nextDue", r.nextDue).put("anchorDay", r.anchorDay).put("active", r.active).put("updatedAt", r.updatedAt).put("deleted", r.deleted)
         })
         return o.toString()
     }
@@ -93,13 +94,26 @@ object Sync {
                         baseAmount = it.getLong("baseAmount"), paidById = it.getString("paidById"), category = it.optString("category", "General"),
                         note = it.optString("note"), splitType = it.optString("splitType", "EQUAL"), sharesJson = it.getString("sharesJson"),
                         inputsJson = it.optString("inputsJson", "{}"), itemsJson = it.optString("itemsJson", "[]"), interval = it.getString("interval"),
-                        nextDue = it.getLong("nextDue"), active = it.optBoolean("active", true), updatedAt = it.getLong("updatedAt"), deleted = it.optBoolean("deleted"),
+                        nextDue = it.getLong("nextDue"), anchorDay = it.optInt("anchorDay"), active = it.optBoolean("active", true), updatedAt = it.getLong("updatedAt"), deleted = it.optBoolean("deleted"),
                     )
                 },
             )
         } catch (e: org.json.JSONException) {
-            throw IllegalArgumentException("This SplitWise file is damaged or from a newer version")
-        }
+            throw IllegalArgumentException(DAMAGED)
+        }.also { require(isSane(it)) { DAMAGED } }
+    }
+
+    private const val DAMAGED = "This SplitWise file is damaged or from a newer version"
+    private val id = Regex("[A-Za-z0-9-]+")
+    private val days = LocalDate.of(1900, 1, 1).toEpochDay()..LocalDate.of(2200, 1, 1).toEpochDay()
+
+    /** Values that would crash the app every time it shows or exports them must not get into the database. */
+    private fun isSane(b: Bundle): Boolean {
+        val ids = b.groups.map { it.id } + b.members.map { it.id } + b.expenses.map { it.id } + b.comments.map { it.id } + b.recurring.map { it.id }
+        fun money(amount: Long, base: Long, rate: Double) = amount >= 0 && base >= 0 && rate.isFinite() && rate > 0
+        return ids.all { id.matches(it) } &&
+            b.expenses.all { it.date in days && money(it.amount, it.baseAmount, it.rate) } &&
+            b.recurring.all { it.nextDue in days && it.anchorDay in 0..31 && money(it.amount, it.baseAmount, it.rate) }
     }
 
     private fun <T> arr(items: List<T>, f: (T) -> JSONObject): JSONArray {

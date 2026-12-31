@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.splitwise.domain.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
@@ -49,7 +50,10 @@ class Repository(private val db: AppDb, val settings: Settings) {
     }
 
     suspend fun renameGroup(g: GroupEntity, name: String) = dao.upsertGroup(g.copy(name = name.trim(), updatedAt = now()))
-    suspend fun deleteGroup(g: GroupEntity) = dao.upsertGroup(g.copy(deleted = true, updatedAt = now()))
+    suspend fun deleteGroup(g: GroupEntity) {
+        dao.upsertGroup(g.copy(deleted = true, updatedAt = now()))
+        dao.rawExpenses().filter { it.groupId == g.id }.forEach(::deleteReceipt)
+    }
     suspend fun addMember(groupId: String, name: String) {
         if (name.isNotBlank()) dao.upsertMember(MemberEntity(uid(), groupId, name.trim(), updatedAt = now()))
     }
@@ -64,7 +68,11 @@ class Repository(private val db: AppDb, val settings: Settings) {
 
     // ---- expenses
     suspend fun saveExpense(e: ExpenseEntity) = dao.upsertExpense(e.copy(updatedAt = now()))
-    suspend fun deleteExpense(e: ExpenseEntity) = dao.upsertExpense(e.copy(deleted = true, updatedAt = now()))
+    suspend fun deleteExpense(e: ExpenseEntity) {
+        dao.upsertExpense(e.copy(deleted = true, updatedAt = now()))
+        deleteReceipt(e)
+    }
+    private fun deleteReceipt(e: ExpenseEntity) { if (e.receiptPath.isNotEmpty()) File(e.receiptPath).delete() }
 
     suspend fun addComment(groupId: String, expenseId: String, text: String) {
         if (text.isBlank()) return
@@ -88,8 +96,21 @@ class Repository(private val db: AppDb, val settings: Settings) {
     suspend fun saveRecurring(r: RecurringEntity) = dao.upsertRecurring(r.copy(updatedAt = now()))
     suspend fun deleteRecurring(r: RecurringEntity) = dao.upsertRecurring(r.copy(deleted = true, updatedAt = now()))
 
-    /** Creates every expense that is due. Ids are deterministic so running twice can never duplicate. */
-    suspend fun generateDue(today: Long = LocalDate.now().toEpochDay()): List<ExpenseEntity> {
+    /** Resuming continues from today: nothing is added for the time it was paused. */
+    suspend fun setRecurringActive(r: RecurringEntity, active: Boolean, today: Long = LocalDate.now().toEpochDay()) {
+        val interval = runCatching { Interval.valueOf(r.interval) }.getOrDefault(Interval.NONE)
+        var next = r.nextDue
+        if (active && interval != Interval.NONE) while (next < today) next = Recurrence.next(next, interval, r.anchorDay)
+        saveRecurring(r.copy(active = active, nextDue = next))
+    }
+
+    /**
+     * Creates every expense that is due. Ids are deterministic so running twice, or on two phones, can never duplicate.
+     * One that already exists is left alone, because it may have been edited or deleted. updatedAt is set before the
+     * due day, and the template's is not touched, so that when phones merge, a person's edit always wins over this job.
+     */
+    suspend fun generateDue(today: Long = LocalDate.now().toEpochDay()): List<ExpenseEntity> = db.withTransaction {
+        val existing = dao.rawExpenses().map { it.id }.toSet()
         val alive = dao.rawGroups().filter { !it.deleted }.map { it.id }.toSet()
         val created = mutableListOf<ExpenseEntity>()
         for (r in dao.rawRecurring()) {
@@ -99,19 +120,19 @@ class Repository(private val db: AppDb, val settings: Settings) {
             var next = r.nextDue
             var guard = 0
             while (next <= today && guard++ < 400) {
-                val t = now()
-                created += ExpenseEntity(
-                    id = "rec-${r.id}-$next", groupId = r.groupId, description = r.description, amount = r.amount, currency = r.currency,
+                val id = "rec-${r.id}-$next"
+                if (id !in existing) created += ExpenseEntity(
+                    id = id, groupId = r.groupId, description = r.description, amount = r.amount, currency = r.currency,
                     rate = r.rate, baseAmount = r.baseAmount, paidById = r.paidById, category = r.category, note = r.note, date = next,
                     splitType = r.splitType, sharesJson = r.sharesJson, inputsJson = r.inputsJson, itemsJson = r.itemsJson,
-                    recurringId = r.id, createdAt = t, updatedAt = t,
+                    recurringId = r.id, createdAt = now(), updatedAt = (next - 1) * 86_400_000L,
                 )
-                next = Recurrence.next(next, interval)
+                next = Recurrence.next(next, interval, r.anchorDay)
             }
-            if (next != r.nextDue) dao.upsertRecurring(r.copy(nextDue = next, updatedAt = now()))
+            if (next != r.nextDue) dao.upsertRecurring(r.copy(nextDue = next))
         }
         if (created.isNotEmpty()) dao.upsertExpenses(created)
-        return created
+        created
     }
 
     // ---- sharing / backup
@@ -138,6 +159,10 @@ class Repository(private val db: AppDb, val settings: Settings) {
             val c = Merge.newer(comments, b.comments, { it.id }, { it.updatedAt })
             val r = Merge.newer(recurring, b.recurring, { it.id }, { it.updatedAt })
             dao.upsertGroups(g); dao.upsertMembers(m); dao.upsertExpenses(e); dao.upsertComments(c); dao.upsertRecurrings(r)
+
+            // One phone may have removed a member while the other added an expense for them: keep them, or balances don't add up.
+            val used = dao.rawExpenses().filter { !it.deleted }.flatMap { Json.decodeLongMap(it.sharesJson).keys + it.paidById }.toSet()
+            dao.upsertMembers(dao.rawMembers().filter { it.deleted && it.id in used }.map { it.copy(deleted = false, updatedAt = now()) })
 
             val all = dao.rawMembers()
             val needIdentity = g.filter { it.id !in groups && !it.deleted }

@@ -51,7 +51,7 @@ object Splits {
 
     private fun num(text: String?, what: String, default: String? = null): Double {
         val t = (text ?: "").trim().replace(',', '.').ifBlank { default ?: "" }
-        return t.toDoubleOrNull() ?: throw IllegalArgumentException("Invalid $what")
+        return t.toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("Invalid $what")
     }
 
     fun compute(i: SplitInput): SplitResult {
@@ -72,6 +72,7 @@ object Splits {
                 val a = i.participants.associateWith {
                     Money.parse((i.values[it] ?: "").ifBlank { "0" }, cur) ?: throw IllegalArgumentException("Invalid amount")
                 }
+                require(a.values.all { it >= 0 }) { "Amounts can't be negative" }
                 require(a.values.sum() == i.amountMinor) {
                     "Amounts must add up to ${Money.format(i.amountMinor, cur)} (now ${Money.format(a.values.sum(), cur)})"
                 }

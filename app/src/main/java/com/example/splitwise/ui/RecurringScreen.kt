@@ -39,7 +39,7 @@ fun RecurringScreen(vm: AppViewModel, gid: String, onBack: () -> Unit) {
                         supportingContent = { Text("$interval • ${Money.format(r.amount, r.currency)} • next ${dateLabel(r.nextDue)} • paid by ${snap.memberName(r.paidById)}") },
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(r.active, { vm.saveRecurring(r.copy(active = it)) })
+                                Switch(r.active, { vm.setRecurringActive(r, it) })
                                 IconButton({ vm.deleteRecurring(r) }) { Icon(Icons.Default.Delete, "Delete") }
                             }
                         },

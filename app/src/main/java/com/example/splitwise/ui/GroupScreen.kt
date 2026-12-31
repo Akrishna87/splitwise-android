@@ -176,7 +176,7 @@ private fun BalancesTab(vm: AppViewModel, snap: AppSnapshot, g: GroupEntity) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Balances", style = MaterialTheme.typography.titleMedium) }
         items(members, key = { "m${it.id}" }) { m ->
-            val (t, c) = balanceLabel(net[m.id] ?: 0L, g.currency)
+            val (t, c) = balanceLabel(net[m.id] ?: 0L, g.currency, m.isMe)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 Text(if (m.isMe) "${m.name} (you)" else m.name)
                 Text(t, color = c)
@@ -286,7 +286,8 @@ private fun MembersDialog(vm: AppViewModel, snap: AppSnapshot, gid: String, onDi
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 members.forEach { m ->
-                    val used = snap.expensesOf(gid).any { it.paidById == m.id || Json.decodeLongMap(it.sharesJson).containsKey(m.id) }
+                    val used = snap.expensesOf(gid).any { it.paidById == m.id || Json.decodeLongMap(it.sharesJson).containsKey(m.id) } ||
+                        snap.recurring.any { it.groupId == gid && (it.paidById == m.id || Json.decodeLongMap(it.sharesJson).containsKey(m.id)) }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (m.isMe) "${m.name} (you)" else m.name, Modifier.weight(1f).clickable { editing = m })
                         IconButton({ editing = m }) { Icon(Icons.Default.Edit, "Edit") }

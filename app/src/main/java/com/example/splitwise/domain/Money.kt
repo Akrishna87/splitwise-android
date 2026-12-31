@@ -52,6 +52,9 @@ object Money {
         return try { v.movePointRight(d).longValueExact() } catch (e: ArithmeticException) { null }
     }
 
+    /** A usable exchange rate, or null. */
+    fun parseRate(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+
     /** [rate] = how many [to] units one [from] unit is worth. */
     fun convert(minor: Long, from: String, to: String, rate: Double): Long {
         if (from == to) return minor

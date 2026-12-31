@@ -2,6 +2,8 @@ package com.example.splitwise.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -37,7 +39,7 @@ abstract class AppDao {
 
 @Database(
     entities = [GroupEntity::class, MemberEntity::class, ExpenseEntity::class, CommentEntity::class, RecurringEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
@@ -45,9 +47,16 @@ abstract class AppDb : RoomDatabase() {
 
     companion object {
         @Volatile private var inst: AppDb? = null
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) =
+                db.execSQL("ALTER TABLE RecurringEntity ADD COLUMN anchorDay INTEGER NOT NULL DEFAULT 0")
+        }
+
         fun get(ctx: Context): AppDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "splitwise.db")
-                .fallbackToDestructiveMigration(true)
+                .addMigrations(MIGRATION_2_3)
+                // Only version 1 (never released) may be wiped. Every later schema change needs a migration.
+                .fallbackToDestructiveMigrationFrom(true, 1)
                 .build().also { inst = it }
         }
     }

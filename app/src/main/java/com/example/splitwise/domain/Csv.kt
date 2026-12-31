@@ -6,7 +6,10 @@ import com.example.splitwise.data.MemberEntity
 import java.time.LocalDate
 
 object Csv {
-    private fun esc(s: String) = if (s.any { it == ',' || it == '"' || it == '\n' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
+    /** Text from a shared group could start with = and run as a formula in a spreadsheet; the quote makes it plain text. */
+    private fun text(s: String) = if (s.isNotEmpty() && s[0] in "=+-@\t\r") "'$s" else s
+
+    private fun esc(s: String) = if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
     fun group(group: GroupEntity, members: List<MemberEntity>, expenses: List<ExpenseEntity>): String {
         val cur = group.currency
@@ -18,8 +21,8 @@ object Csv {
         for (e in expenses.filter { !it.deleted }.sortedBy { it.date }) {
             val shares = Json.decodeLongMap(e.sharesJson)
             val row = listOf(
-                LocalDate.ofEpochDay(e.date).toString(), e.description, if (e.isSettlement) "Payment" else "Expense",
-                e.category, e.currency, Money.plain(e.amount, e.currency), Money.plain(e.baseAmount, cur), name(e.paidById), e.note,
+                LocalDate.ofEpochDay(e.date).toString(), text(e.description), if (e.isSettlement) "Payment" else "Expense",
+                text(e.category), e.currency, Money.plain(e.amount, e.currency), Money.plain(e.baseAmount, cur), text(name(e.paidById)), text(e.note),
             ) + members.map { Money.plain(shares[it.id] ?: 0L, cur) }
             sb.append(row.joinToString(",") { esc(it) }).append('\n')
         }

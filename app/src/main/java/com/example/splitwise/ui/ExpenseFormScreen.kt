@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -32,7 +33,7 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 
-private data class ItemRow(val name: String, val price: String, val to: Set<String>)
+private data class ItemRow(val name: String, val price: String, val to: Set<String>) : java.io.Serializable
 
 @Composable
 fun ExpenseFormScreen(vm: AppViewModel, gid: String, eid: String, onDone: () -> Unit) {
@@ -54,39 +55,45 @@ private fun ExpenseForm(vm: AppViewModel, group: GroupEntity, members: List<Memb
     val inputs0 = remember { existing?.let { Json.decodeStringMap(it.inputsJson) } ?: emptyMap() }
     val me = members.firstOrNull { it.isMe } ?: members.first()
 
-    var desc by remember { mutableStateOf(existing?.description ?: "") }
-    var currency by remember { mutableStateOf(existing?.currency ?: group.currency) }
-    var amountText by remember { mutableStateOf(existing?.let { Money.plain(it.amount, it.currency) } ?: "") }
-    var rateText by remember {
+    // Saveable, so the form is still filled in if Android closes the app while the camera is open.
+    var desc by rememberSaveable { mutableStateOf(existing?.description ?: "") }
+    var currency by rememberSaveable { mutableStateOf(existing?.currency ?: group.currency) }
+    var amountText by rememberSaveable { mutableStateOf(existing?.let { Money.plain(it.amount, it.currency) } ?: "") }
+    var rateText by rememberSaveable {
         mutableStateOf(existing?.takeIf { it.currency != group.currency }?.let { BigDecimal.valueOf(it.rate).toPlainString() } ?: "")
     }
+    var rateFor by rememberSaveable { mutableStateOf(existing?.currency) } // the currency rateText belongs to
     var rateNote by remember { mutableStateOf<String?>(null) }
-    var date by remember { mutableLongStateOf(existing?.date ?: LocalDate.now().toEpochDay()) }
-    var category by remember { mutableStateOf(existing?.category ?: "General") }
-    var note by remember { mutableStateOf(existing?.note ?: "") }
-    var payer by remember { mutableStateOf(existing?.paidById ?: me.id) }
-    var type by remember { mutableStateOf(existing?.let { runCatching { SplitType.valueOf(it.splitType) }.getOrNull() } ?: SplitType.EQUAL) }
-    var included by remember { mutableStateOf<Set<String>>(if (inputs0.isNotEmpty()) inputs0.keys.toSet() else members.map { it.id }.toSet()) }
-    var values by remember { mutableStateOf<Map<String, String>>(inputs0) }
+    var date by rememberSaveable { mutableLongStateOf(existing?.date ?: LocalDate.now().toEpochDay()) }
+    var category by rememberSaveable { mutableStateOf(existing?.category ?: "General") }
+    var note by rememberSaveable { mutableStateOf(existing?.note ?: "") }
+    var payer by rememberSaveable { mutableStateOf(existing?.paidById ?: me.id) }
+    var type by rememberSaveable { mutableStateOf(existing?.let { runCatching { SplitType.valueOf(it.splitType) }.getOrNull() } ?: SplitType.EQUAL) }
+    var included by rememberSaveable { mutableStateOf<Set<String>>(if (inputs0.isNotEmpty()) inputs0.keys.toSet() else members.map { it.id }.toSet()) }
+    var values by rememberSaveable { mutableStateOf<Map<String, String>>(inputs0) }
     val items0: List<ItemRow> = remember {
         existing?.let { e -> Json.decodeItems(e.itemsJson).map { ItemRow(it.name, Money.plain(it.priceMinor, e.currency), it.assignedTo) } } ?: emptyList()
     }
-    var items by remember { mutableStateOf<List<ItemRow>>(items0) }
-    var receipt by remember { mutableStateOf(existing?.receiptPath ?: "") }
-    var repeat by remember { mutableStateOf(Interval.NONE) }
+    var items by rememberSaveable { mutableStateOf<List<ItemRow>>(items0) }
+    var receipt by rememberSaveable { mutableStateOf(existing?.receiptPath ?: "") }
+    var repeat by rememberSaveable { mutableStateOf(Interval.NONE) }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
-    var pendingCamera by remember { mutableStateOf<File?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    var pendingCamera by rememberSaveable { mutableStateOf<File?>(null) }
 
     // Live exchange rate whenever the expense currency differs from the group currency.
     LaunchedEffect(currency) {
         if (currency == group.currency) return@LaunchedEffect
-        if (existing != null && currency == existing.currency && rateText.isNotBlank()) return@LaunchedEffect
+        if (rateFor == currency && rateText.isNotBlank()) return@LaunchedEffect
+        rateText = ""
+        rateFor = currency
         rateNote = "Fetching rate…"
         val r = vm.fetchRate(currency, group.currency)
-        if (r != null) { rateText = BigDecimal.valueOf(r).toPlainString(); rateNote = "Live rate (editable)" }
+        if (rateText.isNotBlank()) rateNote = null // typed in while we were waiting
+        else if (r != null) { rateText = BigDecimal.valueOf(r.first).toPlainString(); rateNote = if (r.second) "Live rate (editable)" else "Offline: last known rate (editable)" }
         else rateNote = "Couldn't fetch a rate - please enter one"
     }
 
@@ -120,12 +127,13 @@ private fun ExpenseForm(vm: AppViewModel, group: GroupEntity, members: List<Memb
     }
 
     fun save() {
+        if (saved) return // a second tap while the screen closes would add the expense twice
         error = null
         try {
             require(desc.isNotBlank()) { "Enter a description" }
             val amount = Money.parse(amountText, currency) ?: throw IllegalArgumentException("Enter a valid amount")
             val rate = if (currency == group.currency) 1.0
-            else rateText.trim().replace(',', '.').toDoubleOrNull() ?: throw IllegalArgumentException("Enter a valid exchange rate")
+            else Money.parseRate(rateText) ?: throw IllegalArgumentException("Enter a valid exchange rate")
             val ids = members.map { it.id }.filter { it in included }
             val itemInputs = items.map { r ->
                 ItemInput(
@@ -157,10 +165,12 @@ private fun ExpenseForm(vm: AppViewModel, group: GroupEntity, members: List<Memb
                         id = UUID.randomUUID().toString(), groupId = group.id, description = desc.trim(), amount = amount, currency = currency,
                         rate = rate, baseAmount = res.baseAmount, paidById = payer, category = category, note = note.trim(),
                         splitType = type.name, sharesJson = Json.encodeLongMap(res.shares), inputsJson = Json.encodeStringMap(stored),
-                        itemsJson = Json.encodeItems(itemInputs), interval = repeat.name, nextDue = Recurrence.next(date, repeat), updatedAt = now,
+                        itemsJson = Json.encodeItems(itemInputs), interval = repeat.name, nextDue = Recurrence.next(date, repeat), anchorDay = LocalDate.ofEpochDay(date).dayOfMonth, updatedAt = now,
                     )
                 )
             }
+            if (existing != null && existing.receiptPath.isNotEmpty() && existing.receiptPath != receipt) File(existing.receiptPath).delete()
+            saved = true
             onDone()
         } catch (e: IllegalArgumentException) {
             error = e.message
@@ -190,7 +200,7 @@ private fun ExpenseForm(vm: AppViewModel, group: GroupEntity, members: List<Memb
                     rateText, { rateText = it }, singleLine = true,
                     label = { Text("1 $currency = ? ${group.currency}") },
                     supportingText = {
-                        val a = Money.parse(amountText, currency); val r = rateText.replace(',', '.').toDoubleOrNull()
+                        val a = Money.parse(amountText, currency); val r = Money.parseRate(rateText)
                         Text(listOfNotNull(rateNote, if (a != null && r != null) "≈ ${Money.format(Money.convert(a, currency, group.currency, r), group.currency)}" else null).joinToString(" • "))
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
@@ -320,7 +330,10 @@ private fun splitPreview(type: SplitType, amountText: String, currency: String, 
 fun ReceiptImage(path: String, modifier: Modifier) {
     val bmp = remember(path) {
         try {
-            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, opts)
+            opts.inJustDecodeBounds = false
+            opts.inSampleSize = maxOf(2, maxOf(opts.outWidth, opts.outHeight) / 2000) // a 100+ MP photo is too large to draw
             android.graphics.BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
         } catch (e: Exception) { null }
     }

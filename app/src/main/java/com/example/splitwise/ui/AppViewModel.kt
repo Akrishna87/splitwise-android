@@ -54,14 +54,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteComment(c: CommentEntity) = viewModelScope.launch { repo.deleteComment(c) }
     fun settle(g: GroupEntity, from: String, to: String, amount: Long) = viewModelScope.launch { repo.settle(g, from, to, amount) }
 
-    fun saveRecurring(r: RecurringEntity) = viewModelScope.launch { repo.saveRecurring(r) }
+    fun saveRecurring(r: RecurringEntity) = viewModelScope.launch { repo.saveRecurring(r); repo.generateDue() }
+    fun setRecurringActive(r: RecurringEntity, active: Boolean) = viewModelScope.launch { repo.setRecurringActive(r, active); repo.generateDue() }
     fun deleteRecurring(r: RecurringEntity) = viewModelScope.launch { repo.deleteRecurring(r) }
 
-    /** Live rate, falling back to the last rate we saw when offline. */
-    suspend fun fetchRate(from: String, to: String): Double? {
+    /** The rate and whether it is live; falls back to the last rate we saw when offline. */
+    suspend fun fetchRate(from: String, to: String): Pair<Double, Boolean>? {
         val live = Rates.fetch(from, to)
-        if (live != null) { repo.settings.cacheRate(from, to, live); return live }
-        return repo.settings.cachedRate(from, to)
+        if (live != null) { repo.settings.cacheRate(from, to, live); return live to true }
+        return repo.settings.cachedRate(from, to)?.let { it to false }
     }
 
     suspend fun exportGroup(groupId: String) = repo.export(setOf(groupId), includeMe = false)

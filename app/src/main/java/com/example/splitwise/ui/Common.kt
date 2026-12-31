@@ -23,10 +23,10 @@ import java.util.UUID
 fun dateLabel(epochDay: Long): String =
     LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern("d MMM yyyy"))
 
-/** "you owe $5" / "you are owed $5" / "settled up" with a colour. */
-fun balanceLabel(net: Long, currency: String): Pair<String, Color> = when {
-    net > 0 -> "you are owed ${Money.format(net, currency)}" to Green
-    net < 0 -> "you owe ${Money.format(-net, currency)}" to Red
+/** "you owe $5" / "you are owed $5" / "settled up" with a colour; "owes" / "is owed" for someone else. */
+fun balanceLabel(net: Long, currency: String, isMe: Boolean = true): Pair<String, Color> = when {
+    net > 0 -> "${if (isMe) "you are" else "is"} owed ${Money.format(net, currency)}" to Green
+    net < 0 -> "${if (isMe) "you owe" else "owes"} ${Money.format(-net, currency)}" to Red
     else -> "settled up" to Color.Gray
 }
 

@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Surface
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -27,6 +28,8 @@ class MainActivity : ComponentActivity() {
             SplitWiseTheme {
                 Surface {
                     val nav = rememberNavController()
+                    // A quick double tap must not also close the screen below, which would leave a blank window.
+                    val back = { if (nav.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) nav.popBackStack() }
                     val vm: AppViewModel = viewModel()
                     NavHost(nav, startDestination = "home") {
                         composable("home") {
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
                         composable("group/{gid}", listOf(navArgument("gid") { type = NavType.StringType })) {
                             val gid = it.arguments!!.getString("gid")!!
                             GroupScreen(vm, gid,
-                                onBack = { nav.popBackStack() },
+                                onBack = { back() },
                                 onAdd = { nav.navigate("form/$gid") },
                                 onOpenExpense = { id -> nav.navigate("expense/$id") },
                                 onRecurring = { nav.navigate("recurring/$gid") })
@@ -50,19 +53,19 @@ class MainActivity : ComponentActivity() {
                                 navArgument("eid") { type = NavType.StringType; defaultValue = "" },
                             ),
                         ) {
-                            ExpenseFormScreen(vm, it.arguments!!.getString("gid")!!, it.arguments!!.getString("eid") ?: "") { nav.popBackStack() }
+                            ExpenseFormScreen(vm, it.arguments!!.getString("gid")!!, it.arguments!!.getString("eid") ?: "") { back() }
                         }
                         composable("expense/{eid}", listOf(navArgument("eid") { type = NavType.StringType })) {
                             val eid = it.arguments!!.getString("eid")!!
                             ExpenseDetailScreen(vm, eid,
-                                onBack = { nav.popBackStack() },
+                                onBack = { back() },
                                 onEdit = { gid -> nav.navigate("form/$gid?eid=$eid") })
                         }
                         composable("recurring/{gid}", listOf(navArgument("gid") { type = NavType.StringType })) {
-                            RecurringScreen(vm, it.arguments!!.getString("gid")!!) { nav.popBackStack() }
+                            RecurringScreen(vm, it.arguments!!.getString("gid")!!) { back() }
                         }
                         composable("search") {
-                            SearchScreen(vm, onBack = { nav.popBackStack() }, onOpenExpense = { id -> nav.navigate("expense/$id") })
+                            SearchScreen(vm, onBack = { back() }, onOpenExpense = { id -> nav.navigate("expense/$id") })
                         }
                     }
                 }

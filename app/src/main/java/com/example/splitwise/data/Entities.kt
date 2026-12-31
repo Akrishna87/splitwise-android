@@ -1,5 +1,6 @@
 package com.example.splitwise.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -83,6 +84,7 @@ data class RecurringEntity(
     val itemsJson: String = "[]",
     val interval: String,
     val nextDue: Long,           // epoch day
+    @ColumnInfo(defaultValue = "0") val anchorDay: Int = 0, // day of month it falls on (29-31 clamp in short months); 0 = unknown
     val active: Boolean = true,
     val updatedAt: Long,
     val deleted: Boolean = false,
