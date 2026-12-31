@@ -12,13 +12,23 @@ android {
         applicationId = "com.example.splitwise"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
         // phones only: drops emulator-only x86 libraries to roughly halve the APK
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    // The published app's private key, locked with a password that only GitHub's secrets hold. See README, Signing.
+    val keyFile = rootProject.file("signing/release.p12")
+    val keyPassword = System.getenv("RELEASE_KEY_PASSWORD").orEmpty()
+    if (keyFile.exists() && keyPassword.isNotEmpty()) signingConfigs.create("release") {
+        storeFile = keyFile
+        storePassword = keyPassword
+        keyAlias = "splitzy"
+        this.keyPassword = keyPassword
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
@@ -29,6 +39,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 dependencies {
@@ -53,5 +64,7 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("org.json:json:20240303")
 }

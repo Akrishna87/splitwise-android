@@ -33,5 +33,12 @@ Live cloud sync / accounts (would need a backend such as your own Firebase proje
 - `ui/` Compose screens and ViewModel
 
 ## Build
-CI (`.github/workflows/ci.yml`) runs the unit tests and builds the debug APK on every push; download it from the run's *app-debug-apk* artifact.
+CI (`.github/workflows/ci.yml`) runs the unit tests and builds the APK on every push. On main it also publishes it as the `latest` release, once there is a signing key.
 Locally: Android Studio, or `./gradlew testDebugUnitTest assembleDebug`.
+
+## Signing
+Android installs an update only if it is signed with the same key as the installed app. Up to version 2.0 every build had its own throwaway key, so none could update another. From 2.1 on, builds are signed with `signing/release.p12`, which is locked with the `RELEASE_KEY_PASSWORD` repository secret.
+
+To set it up once: add that secret (at least 20 characters; keep a copy in a password manager, because without it no more updates can be made), then run the [Signing key](https://github.com/Akrishna87/splitwise-android/actions/workflows/signing-key.yml) workflow.
+
+Moving from 2.0 or older: *Account → Export backup*, uninstall, install the new APK, *Import file*. Receipt photos are not part of the backup.

@@ -1,0 +1,38 @@
+name: Signing key (one-time setup)
+
+# Makes Splitzy's permanent signing key once the RELEASE_KEY_PASSWORD secret is set, commits it
+# locked with that password, and starts a build signed with it. See README, Signing.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  make-key:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the key, commit it and build
+        run: |
+          if [ -e signing/release.p12 ]; then
+            echo "::error::The key already exists. A second key would stop installed apps from updating."
+            exit 1
+          fi
+          if [ "${#RELEASE_KEY_PASSWORD}" -lt 20 ]; then
+            echo "::error::Add a RELEASE_KEY_PASSWORD secret of at least 20 characters, then run this again."
+            exit 1
+          fi
+          mkdir -p signing
+          keytool -genkeypair -storetype PKCS12 -keystore signing/release.p12 -alias splitzy \
+            -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Splitzy" -storepass:env RELEASE_KEY_PASSWORD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add signing/release.p12
+          git commit -m "Add the permanent signing key, locked with its password"
+          git push origin HEAD:main
+          gh workflow run ci.yml --ref main

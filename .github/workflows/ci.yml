@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # the signing key setup starts a build this way
 
 jobs:
   build:
@@ -19,8 +20,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build APK
+        env:
+          RELEASE_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.RELEASE_KEY_PASSWORD || '' }}
+        run: ./gradlew assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -28,15 +31,21 @@ jobs:
           path: app/build/reports/tests/
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-release-apk
+          path: app/build/outputs/apk/release/*.apk
       - name: Publish latest APK as a release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Splitzy.apk
+          # An APK without the permanent key could never be updated, so none is published until the key exists.
+          if [ ! -e signing/release.p12 ]; then
+            echo "::warning::Not published: there is no signing key yet. See README, Signing."
+            exit 0
+          fi
+          cp app/build/outputs/apk/release/app-release.apk Splitzy.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify Splitzy.apk
           gh release delete latest --cleanup-tag -y || true
           gh release create latest Splitzy.apk --target "$GITHUB_SHA" \
             --title "Splitzy - latest build" \
-            --notes "Debug build of commit $GITHUB_SHA. Download Splitzy.apk and install it (allow installs from your browser/file manager when asked)."
+            --notes "Build of commit $GITHUB_SHA. Download Splitzy.apk and install it (allow installs from your browser/file manager when asked)."
