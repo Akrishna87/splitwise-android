@@ -1,6 +1,6 @@
 # Splitzy (Android)
 
-A full-featured Splitwise-style expense sharing app. Kotlin, Jetpack Compose, Room. Works offline; data lives on the phone.
+A full-featured Splitwise-style expense sharing app. Kotlin, Jetpack Compose, Room. Works offline; data lives on the phone. Google backup includes it only when the backup is end-to-end encrypted (Android 9+ with a screen lock).
 
 ## Features
 **Core**
